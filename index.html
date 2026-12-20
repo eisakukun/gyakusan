@@ -1536,6 +1536,8 @@ function nlpPreview(R,kind){
 
 /* ================= 逆算の本体 ================= */
 /* forA を渡すと、その予定について計算する（同期の要約で2件目以降も出すため。ひらめきの試しは入れない） */
+/* 場所は書いてあるのに地図で分からないとき、移動0分で計算すると危ない。仮にこの分数を引く */
+const UNKNOWN_TRAVEL=90;
 function plan(forA,shared=false){
   const now=new Date();
   const up=AN().filter(a=>!a.soft).map(a=>({...a,d:new Date(a.at)}))
@@ -1555,7 +1557,7 @@ function plan(forA,shared=false){
     let tv=0, km=null, fromName=curName, unknown=false;
     if(hasPlace(s)){
       if(s.travelMin!=null)tv=s.travelMin;
-      else{const L=legMin(cur,s,s.mode); if(L){tv=L.min;km=L.km;totalKm+=L.km} else unknown=true}
+      else{const L=legMin(cur,s,s.mode); if(L){tv=L.min;km=L.km;totalKm+=L.km} else {unknown=true;tv=UNKNOWN_TRAVEL}}
       if(s.lat!=null){cur=s;curName=s.title}
     }
     const work=fudged(s.min);
@@ -1567,7 +1569,7 @@ function plan(forA,shared=false){
   const travelSource=route?route.source:hasPlace(A)?'unknown':'none';
   if(hasPlace(A)){
     if(route){toAnchor=route.min;anchorKm=route.km;if(route.km)totalKm+=route.km;if(route.source==='apple')byApple=route}
-    else anchorUnknown=true;
+    else {anchorUnknown=true;toAnchor=UNKNOWN_TRAVEL}
   }
   const travelEstimated=(travelSource==='estimate'||(travelSource==='iphone_shortcuts'&&route.stale))||steps.some(x=>x.km!=null);
   const buffer=S.buffer||0;
@@ -1612,8 +1614,7 @@ const ancOf=id=>AN().find(x=>x.id===id);
 /* この予定の「出発の時刻」。移動時間が出せないうちは null */
 function anchorLeaveAt(a){
   const d=new Date(a.at); if(isNaN(d)||!hasPlace(a))return null;
-  const route=routeLeg(a,S.here), tv=route?route.min:null;
-  if(tv==null)return null;
+  const route=routeLeg(a,S.here), tv=route?route.min:UNKNOWN_TRAVEL;   /* 分からなければ仮に1時間半 */
   return plus(d,-(tv+(S.buffer||0)));
 }
 function askAlarm(id){
@@ -1942,7 +1943,7 @@ function renderNow(P){
   const goTag=goDirect
     ? ' <b style="color:#6aa9ff">🚶 ここから '+esc(goModeHere)+'で 約'+dur(goDirect.min)
       +(goDirect.km!=null?'（'+goDirect.km.toFixed(1)+'km'+(goDirect.source==='estimate'?'・補正距離／実経路ではない':'')+'）':'')+'</b>'
-    : hasPlace(A) ? ' <b style="color:#ffb454">🚶 移動 ?分（'+(S.here&&S.here.lat!=null&&A.lat==null?'行き先が地図で見つからない':'現在地がまだ')+'）</b>'
+    : hasPlace(A) ? ' <b style="color:#ffb454">🚶 移動 仮に'+dur(UNKNOWN_TRAVEL)+'（'+(S.here&&S.here.lat!=null&&A.lat==null?'行き先が地図で見つからない':'現在地がまだ')+'）</b>'
     : ' <b style="color:#ffb454">🚶 移動時間まだ</b>';
   h+='<div class="hero'+(late?' go':'')+'">'
     +(A.gcal?'':'<button class="hx" title="この約束を消す" onclick="delQuick(\''+A.id+'\')">×</button>')
@@ -1965,7 +1966,7 @@ function renderNow(P){
           +' → '+(P.toAnchor?'🚶 <b style="color:#e8edf3">'+hmD(P.leaveAt,P.now)+'</b> に出る':'<b style="color:#e8edf3">'+hmD(P.leaveAt,P.now)+'</b> に動き出す')
           +(P.steps.length?'。<br>やることは <b style="color:#e8edf3">'+hm(P.startBy)+'</b> までに始めれば間に合う':'')+'。'
         : P.anchorUnknown
-          ? '移動時間が分からないので、<b style="color:#ffb454">出る時刻はまだ出せない</b>（'+hm(P.startBy)+' は移動0分のときの話）。行き先の住所を入れるか、Macで開くと Apple の地図で探す。'
+          ? '場所が分からないので<b style="color:#ffb454">移動を仮に'+dur(UNKNOWN_TRAVEL)+'</b>で計算。<b style="color:#e8edf3">'+hm(P.startBy)+'</b> までに出ればいい（余裕'+dur(P.buffer)+'込み）。行き先の住所を入れるか、Macで開くと Apple の地図で探して本当の時間になる。'
         : (P.travelEstimated?'概算では（未確認） ':'全部やるなら ')+'<b style="color:#e8edf3">'+hm(P.startBy)+'</b> までに'
           +(P.toAnchor?'<b style="color:#e8edf3">出れば</b>いい（'+esc(goMode)+' '+dur(P.toAnchor)+'＋余裕'+dur(P.buffer)+'）。'
                       :'動き出せばいい。'))+'</div>'
@@ -1976,13 +1977,13 @@ function renderNow(P){
     const tr=st.s.__trial?' tr':'';
     if(st.tv||st.unknown)h+='<div class="lr mv'+tr+'"><span>🚶 '+esc(st.fromName)+' → '+esc(st.s.title)
       +' <i>'+(st.km!=null?st.km.toFixed(1)+'km・':'')+esc(MODES[st.s.mode||DEFMODE].n)+'</i></span><b>'
-      +(st.unknown?'?':'−'+dur(st.tv))+'</b></div>';
+      +(st.unknown?'−'+dur(st.tv)+'（仮）':'−'+dur(st.tv))+'</b></div>';
     h+='<div class="lr m'+tr+'"><span>'+(st.s.__trial?'✦ ':'')+esc(st.s.title)+'</span><b>−'+dur(st.work)+'</b></div>';
   });
   if(P.toAnchor||P.anchorUnknown)
     h+='<div class="lr mv"><span>🚶 '+esc(P.fromNameToAnchor)+' → '+esc(A.title)
       +' <i>'+(P.anchorKm!=null?P.anchorKm.toFixed(1)+'km・':'')+esc(goMode)+'</i></span><b>'
-      +(P.anchorUnknown?'?':'−'+dur(P.toAnchor))+'</b></div>';
+      +(P.anchorUnknown?'−'+dur(P.toAnchor)+'（仮）':'−'+dur(P.toAnchor))+'</b></div>';
   /* 場所が無いと移動が1分も引かれない。黙って0にせず、その場で入れられるようにする */
   else h+='<div class="lr mv miss" onclick="editAddr(\''+A.id+'\')"><span>🚶 '+esc(P.fromNameToAnchor)
       +' → '+esc(A.title)+' <i>ここまで何分かかる？</i></span><b>＋ 入れる</b></div>';
@@ -2962,7 +2963,7 @@ function planCommit(){
 const isoLocal=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes());
 
 /* ================= 版チェック ================= */
-const APP_VERSION='2026-11-02-gloc1';
+const APP_VERSION='2026-12-20-unk90';
 (function(){const e=document.createElement('div');e.textContent='v'+APP_VERSION;
   e.style.cssText='text-align:center;color:#3d4652;font-size:10px;padding:6px 0 20px';
   document.querySelector('.wrap').appendChild(e)})();
@@ -3271,7 +3272,7 @@ function buildSummary(){
   const ideas=(S.ideas||[]).slice(0,8).map(I=>({title:I.title,min:I.min||null}));
   return {v:1,widgetV:2,genAt:Date.now(),buffer:S.buffer||0,sleepOn:S.sleepOn!==false,soft,ideas,
     sleepPer:Math.round(((S.sleepH||0)+(S.sleepBufH||0))*60),
-    items:up.map(a=>{const P=plan(a,true);const ok=hasPlace(a)&&!P.anchorUnknown;
+    items:up.map(a=>{const P=plan(a,true);const ok=hasPlace(a);   /* 場所が分からなくても仮の1時間半で出発時刻を出す */
       return {id:a.id,title:a.title||'予定',at:P.A.d.getTime(),hasPlace:hasPlace(a),job:a.job||null,dur:a.gmin||null,gcal:!!a.gcal,
         toAnchor:Math.round(P.toAnchor),travelSource:P.travelSource,travelEstimated:P.travelEstimated,routeUnknown:!!(P.anchorUnknown||P.steps.some(x=>x.unknown)),routeGot:P.byApple?P.byApple.got:null,leaveAt:ok?P.leaveAt.getTime():null,
         lat:a.lat,lng:a.lng,mode:a.mode||DEFMODE,tm:P.travelSource==='manual',
